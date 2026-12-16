@@ -14,6 +14,7 @@ const FILES = [
   './db.js',
   './logic.js',
   './seed.js',
+  './scan.js',
   './manifest.webmanifest',
   './assets/icon.svg',
   './assets/icon-192.png',

@@ -96,3 +96,12 @@ export const isComplete = (log, exercise) =>
 export function nextUp(exercises, todaysLogs) {
   return exercises.find((e) => !isComplete(todaysLogs.find((l) => l.exerciseId === e.id), e));
 }
+
+// Food labels give nutrition per 100 g; scale it to what you actually ate.
+export function forGrams(product, grams) {
+  const f = grams / 100;
+  return {
+    kcal: Math.round(product.kcal100 * f),
+    protein: Math.round((product.protein100 ?? 0) * f * 10) / 10,
+  };
+}

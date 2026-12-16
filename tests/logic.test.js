@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   addDays,
   dayTotals,
+  forGrams,
   isComplete,
   kcalStatus,
   lastTime,
@@ -141,4 +142,9 @@ test('nextUp: undefined when everything is done', () => {
     { exerciseId: 'c', reps: [8, 8] },
   ];
   assert.equal(nextUp(plan, logs), undefined);
+});
+
+test('forGrams: scales per-100 g values to the portion', () => {
+  assert.deepEqual(forGrams({ kcal100: 539, protein100: 6.3 }, 15), { kcal: 81, protein: 0.9 });
+  assert.deepEqual(forGrams({ kcal100: 100, protein100: null }, 250), { kcal: 250, protein: 0 });
 });

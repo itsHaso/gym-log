@@ -1,9 +1,11 @@
 import * as db from './db.js';
 import { seedExercises, defaultSettings } from './seed.js';
+import { lookupProduct, scanBarcode } from './scan.js';
 import {
   DAYS,
   DAY_LABEL,
   dayTotals,
+  forGrams,
   isComplete,
   kcalStatus,
   lastTime,
@@ -367,6 +369,8 @@ function mealsView() {
       <p class="${status}-text" style="font-size:14px">${kcalMsg}</p>
     </div>
 
+    <button class="primary" data-action="scan-start">📷 Scan a barcode</button>
+
     <form class="card" data-form="meal">
       <h2>Add meal</h2>
       <label class="field">Name <input name="name" required placeholder="e.g. Chicken and rice"></label>
@@ -443,6 +447,98 @@ const addMeal = (m) =>
 async function saveMeal(form) {
   const f = new FormData(form);
   await addMeal({ name: f.get('name').trim(), kcal: num(f.get('kcal')), protein: num(f.get('protein')) });
+  toast('Meal added');
+  await reload();
+}
+
+// ---------- Barcode scanner ----------
+// A full-screen layer outside <main>, so re-drawing the page never kills the camera.
+const scan = { status: 'off', product: null, grams: 100, error: '', ctrl: null };
+
+function renderScanner() {
+  const el = $('#scanner');
+  el.hidden = scan.status === 'off';
+  if (scan.status === 'off') return (el.innerHTML = '');
+  const typeIt = `
+    <form data-form="barcode" class="row">
+      <input name="code" inputmode="numeric" required placeholder="Or type the number" aria-label="Barcode number">
+      <button>Look up</button>
+    </form>`;
+  const body = {
+    camera: `<h2>Scan a barcode</h2><video id="scan-video" playsinline muted></video><p class="muted">Hold the barcode inside the frame.</p>${typeIt}`,
+    loading: '<h2>Looking it up…</h2>',
+    found: scan.status === 'found' ? scanFoundView() : '', // only built when there's a product
+    missing: `<h2>Not found</h2><p>This one isn't in the Open Food Facts database (or has no calorie info). Add it by hand once and it'll be in Quick add after that.</p>${typeIt}`,
+    error: `<h2>Can't scan</h2><p class="over-text">${esc(scan.error)}</p>${typeIt}`,
+  }[scan.status];
+  el.innerHTML = `<div class="card">${body}<button type="button" data-action="scan-close">${scan.status === 'found' ? 'Cancel' : 'Close'}</button></div>`;
+}
+
+function scanFoundView() {
+  const p = scan.product;
+  const t = forGrams(p, scan.grams);
+  return `
+    <h2>${esc(p.name)}</h2>
+    <p class="muted">Per 100 g: ${fmt(p.kcal100)} kcal · ${fmt(p.protein100 ?? 0)} g protein${p.servingLabel ? ` · 1 serving = ${esc(p.servingLabel)}` : ''}</p>
+    <form data-form="scan-add">
+      <label class="field">How much did you eat? (grams)
+        <input name="grams" type="number" inputmode="decimal" step="any" min="1" required value="${scan.grams}" data-input="grams">
+      </label>
+      <p id="scan-totals"><b>${t.kcal} kcal · ${t.protein} g protein</b></p>
+      <button class="primary">Add meal</button>
+    </form>`;
+}
+
+const scanError = (err) =>
+  !navigator.onLine
+    ? 'No internet. Scanning needs a connection.'
+    : err.name === 'NotAllowedError'
+      ? 'Camera access is blocked. Allow it for this site in your browser settings, or type the number below.'
+      : err.message;
+
+async function startScan() {
+  scan.ctrl = new AbortController();
+  scan.status = 'camera';
+  renderScanner();
+  try {
+    const code = await scanBarcode($('#scan-video'), scan.ctrl.signal);
+    if (code) await lookupBarcode(code);
+  } catch (err) {
+    if (scan.status !== 'camera') return; // closed, or already looking something up
+    scan.status = 'error';
+    scan.error = scanError(err);
+    renderScanner();
+  }
+}
+
+async function lookupBarcode(code) {
+  scan.ctrl?.abort(); // typed it in while the camera was on: turn the camera off
+  scan.status = 'loading';
+  renderScanner();
+  try {
+    const product = await lookupProduct(String(code).trim());
+    if (scan.status !== 'loading') return; // closed while waiting
+    if (product?.kcal100 == null) {
+      scan.status = 'missing';
+    } else {
+      scan.product = product;
+      scan.grams = product.servingG ?? 100;
+      scan.status = 'found';
+    }
+  } catch (err) {
+    if (scan.status !== 'loading') return;
+    scan.status = 'error';
+    scan.error = scanError(err);
+  }
+  renderScanner();
+}
+
+async function addScanned(form) {
+  const grams = num(new FormData(form).get('grams'));
+  const t = forGrams(scan.product, grams);
+  await addMeal({ name: `${scan.product.name} (${fmt(grams)} g)`, kcal: t.kcal, protein: t.protein });
+  scan.status = 'off';
+  renderScanner();
   toast('Meal added');
   await reload();
 }
@@ -667,6 +763,12 @@ const actions = {
     await reload();
   },
   export: exportData,
+  'scan-start': startScan,
+  'scan-close': () => {
+    scan.ctrl?.abort();
+    scan.status = 'off';
+    renderScanner();
+  },
   'del-weight': async (b) => {
     if (!confirm('Delete this weigh-in?')) return;
     await db.del('weights', b.dataset.id);
@@ -685,7 +787,9 @@ const actions = {
   },
 };
 
-const forms = { log: saveLog, plan: savePlan, meal: saveMeal, weight: saveWeight, settings: saveSettings };
+const forms = { log: saveLog, plan: savePlan, meal: saveMeal,
+  barcode: (form) => lookupBarcode(new FormData(form).get('code')),
+  'scan-add': addScanned, weight: saveWeight, settings: saveSettings };
 
 const changes = {
   date: (el) => {
@@ -711,6 +815,14 @@ document.addEventListener('submit', (e) => {
   e.preventDefault(); // stop the browser from reloading the page
   forms[e.target.dataset.form]?.(e.target);
 });
+// Live kcal/protein as you change the grams on a scanned product.
+document.addEventListener('input', (e) => {
+  if (e.target.dataset.input !== 'grams' || !scan.product) return;
+  scan.grams = num(e.target.value) ?? 0;
+  const t = forGrams(scan.product, scan.grams);
+  $('#scan-totals').innerHTML = `<b>${t.kcal} kcal · ${t.protein} g protein</b>`;
+});
+
 // Remember which History days are open. "toggle" doesn't bubble, so listen in the capture phase (true).
 document.addEventListener(
   'toggle',
