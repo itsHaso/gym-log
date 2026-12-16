@@ -18,6 +18,7 @@ const S = {
   date: today(),
   day: null, // null = use the suggested day
   exId: null, // exercise picked on the Workout tab
+  planEdit: null, // exercise id being edited, or 'new:<day>'
   exercises: [],
   logs: [],
   meals: [],
@@ -212,8 +213,94 @@ async function saveLog(form) {
   await reload();
 }
 
+// ---------- Plan tab ----------
+const GROUPS = [...DAYS, 'paused'];
+
+function planView() {
+  return `
+    <h1>Plan</h1>
+    <p class="muted">Paused exercises stay out of the Workout picker until you move them back.</p>
+    ${GROUPS.map((day) => {
+      const exs = S.exercises.filter((e) => e.day === day);
+      return `
+        <h2>${DAY_LABEL[day]}</h2>
+        <div class="card">
+          ${exs.map((e, i) => (S.planEdit === e.id ? planForm(e) : planRow(e, i, exs.length))).join('')}
+          ${
+            S.planEdit === `new:${day}`
+              ? planForm({ day, sets: 3, minReps: 8, maxReps: 12, name: '', note: '' })
+              : `<button data-action="plan-add" data-day="${day}">+ Add exercise</button>`
+          }
+        </div>`;
+    }).join('')}
+  `;
+}
+
+function planRow(e, i, count) {
+  return `
+    <div class="item">
+      <div>
+        <b>${esc(e.name)}</b>
+        <div class="muted">${e.sets} × ${repRange(e)}${e.note ? ` · ${esc(e.note)}` : ''}</div>
+      </div>
+      <div class="actions">
+        <button class="small" data-action="plan-move" data-id="${e.id}" data-dir="-1" ${i === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
+        <button class="small" data-action="plan-move" data-id="${e.id}" data-dir="1" ${i === count - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
+        <button class="small" data-action="plan-edit" data-id="${e.id}">Edit</button>
+      </div>
+    </div>`;
+}
+
+function planForm(e) {
+  // type="button" matters: inside a form, a plain <button> would submit it.
+  return `
+    <form data-form="plan" data-id="${e.id ?? ''}" class="item" style="display:block">
+      <label class="field">Name <input name="name" required value="${esc(e.name)}"></label>
+      <label class="field">Day
+        <select name="day">
+          ${GROUPS.map((d) => `<option value="${d}" ${d === e.day ? 'selected' : ''}>${DAY_LABEL[d]}</option>`).join('')}
+        </select>
+      </label>
+      <div class="grid3">
+        <label class="field">Sets <input name="sets" type="number" inputmode="numeric" min="1" max="10" required value="${e.sets}"></label>
+        <label class="field">Min reps <input name="minReps" type="number" inputmode="numeric" min="1" required value="${e.minReps}"></label>
+        <label class="field">Max reps <input name="maxReps" type="number" inputmode="numeric" min="1" required value="${e.maxReps}"></label>
+      </div>
+      <label class="field">Note <input name="note" value="${esc(e.note)}"></label>
+      <div class="row">
+        <button class="primary">Save</button>
+        <button type="button" data-action="plan-cancel">Cancel</button>
+        ${e.id ? `<button type="button" class="danger" data-action="plan-del" data-id="${e.id}">Delete</button>` : ''}
+      </div>
+    </form>`;
+}
+
+async function savePlan(form) {
+  const f = new FormData(form);
+  const minReps = num(f.get('minReps'));
+  const maxReps = num(f.get('maxReps'));
+  if (minReps > maxReps) return toast('Min reps must be ≤ max reps');
+  const old = S.exercises.find((e) => e.id === form.dataset.id);
+  const day = f.get('day');
+  // New, or moved to another day → goes to the bottom of that day.
+  const order = old && old.day === day ? old.order : Math.max(0, ...S.exercises.map((e) => e.order)) + 1;
+  await db.put('exercises', {
+    id: old?.id ?? uid(),
+    day,
+    name: f.get('name').trim(),
+    sets: num(f.get('sets')),
+    minReps,
+    maxReps,
+    note: f.get('note').trim(),
+    order,
+  });
+  S.planEdit = null;
+  toast('Plan saved');
+  await reload();
+}
+
 // ---------- Wiring ----------
-const views = { workout: workoutView };
+const views = { workout: workoutView, plan: planView };
 
 // Buttons carry data-action="name"; one listener handles them all ("event delegation").
 const actions = {
@@ -246,9 +333,40 @@ const actions = {
     await db.del('logs', b.dataset.id);
     await reload();
   },
+  'plan-edit': (b) => {
+    S.planEdit = b.dataset.id;
+    render();
+  },
+  'plan-add': (b) => {
+    S.planEdit = `new:${b.dataset.day}`;
+    render();
+  },
+  'plan-cancel': () => {
+    S.planEdit = null;
+    render();
+  },
+  'plan-del': async (b) => {
+    if (!confirm('Delete this exercise from the plan? Your logged history stays.')) return;
+    await db.del('exercises', b.dataset.id);
+    if (S.exId === b.dataset.id) S.exId = null;
+    S.planEdit = null;
+    await reload();
+  },
+  'plan-move': async (b) => {
+    // Swap order with the neighbour in the same day.
+    const e = S.exercises.find((x) => x.id === b.dataset.id);
+    const same = S.exercises.filter((x) => x.day === e.day);
+    const other = same[same.indexOf(e) + Number(b.dataset.dir)];
+    if (!other) return;
+    await db.putMany('exercises', [
+      { ...e, order: other.order },
+      { ...other, order: e.order },
+    ]);
+    await reload();
+  },
 };
 
-const forms = { log: saveLog };
+const forms = { log: saveLog, plan: savePlan };
 
 const changes = {
   date: (el) => {
