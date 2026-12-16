@@ -8,7 +8,7 @@ A phone app to log workouts, meals and bodyweight. It works offline and installs
 
 | Tab | What it does |
 | --- | --- |
-| **Workout** | Suggests today's day (Push → Pull → Legs). Pick an exercise to see last time and the hint ("Add weight" or "Same weight"). Log weight, reps and notes. Rest timer at the bottom. |
+| **Workout** | Suggests today's day (Push → Pull → Legs) and walks you through it in plan order: the next exercise opens on its own, and after you finish one it moves on and starts the rest timer. Machine taken? Tap any other exercise; skipped ones come back around. Each shows last time and the hint ("Add weight" or "Same weight"). |
 | **History** | Every workout day, newest first. Tap a day to open it and see each exercise, weight, reps and notes. Edit or delete from there. |
 | **Meals** | Add meals and re-add past ones with one tap. Shows today's protein and calories against your targets, plus a bodyweight log with a 7-day average. |
 | **Plan** | Edit, add, reorder, pause or delete exercises. |

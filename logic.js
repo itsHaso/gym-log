@@ -84,3 +84,15 @@ export function weightTrend(weights, date) {
     lastWeek: avg(addDays(date, -13), addDays(date, -7)),
   };
 }
+
+// ---------- Guided workout ----------
+
+// An exercise counts as done today once every planned set has reps.
+export const isComplete = (log, exercise) =>
+  !!log && Array.from({ length: exercise.sets }, (_, i) => log.reps[i]).every((r) => r != null);
+
+// The plan order is a guide: "next up" is the first exercise not finished yet,
+// so anything you skipped (machine taken) comes back around.
+export function nextUp(exercises, todaysLogs) {
+  return exercises.find((e) => !isComplete(todaysLogs.find((l) => l.exerciseId === e.id), e));
+}

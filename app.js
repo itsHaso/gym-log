@@ -4,11 +4,13 @@ import {
   DAYS,
   DAY_LABEL,
   dayTotals,
+  isComplete,
   kcalStatus,
   lastTime,
   pastMeals,
   newestFirst,
   nextTimeHint,
+  nextUp,
   suggestDay,
   toDateStr,
   uid,
@@ -21,7 +23,7 @@ const S = {
   tab: 'workout',
   date: today(),
   day: null, // null = use the suggested day
-  exId: null, // exercise picked on the Workout tab
+  exId: undefined, // open exercise: undefined = follow the plan, null = closed
   planEdit: null, // exercise id being edited, or 'new:<day>'
   histOpen: new Set(), // dates opened on the History tab, so they stay open after a change
   exercises: [],
@@ -94,8 +96,10 @@ function workoutView() {
   const day = S.day ?? suggested;
   const exs = S.exercises.filter((e) => e.day === day);
   const todays = S.logs.filter((l) => l.date === S.date);
-  const done = new Set(todays.map((l) => l.exerciseId));
-  const ex = S.exercises.find((e) => e.id === S.exId);
+  const rowFor = (e) => todays.find((l) => l.exerciseId === e.id);
+  const doneCount = exs.filter((e) => isComplete(rowFor(e), e)).length;
+  // undefined = follow the plan (open "next up"); null = you closed it.
+  if (S.exId === undefined) S.exId = nextUp(exs, todays)?.id ?? null;
 
   return `
     <label class="field">Date
@@ -106,17 +110,26 @@ function workoutView() {
     </div>
     <p class="muted">Suggested: ${DAY_LABEL[suggested]}</p>
 
+    ${
+      exs.length
+        ? `<h2>${DAY_LABEL[day]} · ${doneCount === exs.length ? 'all done 💪' : `${doneCount} of ${exs.length} done`}</h2>
+           <p class="muted">Plan order is a guide. Machine taken? Tap any exercise.</p>`
+        : '<p class="muted">No exercises for this day. Add some in Plan.</p>'
+    }
     <div class="ex-list">
-      ${
-        exs.map((e) => `
+      ${exs.map((e, i) => {
+        const row = rowFor(e);
+        const complete = isComplete(row, e);
+        const logged = row ? row.reps.filter((r) => r != null).length : 0;
+        const mark = complete ? '✓' : logged ? `${logged}/${e.sets}` : i + 1;
+        return `
           <button data-action="pick" data-id="${e.id}"
-            class="${e.id === S.exId ? 'on' : ''} ${done.has(e.id) ? 'done' : ''}">
-            ${done.has(e.id) ? '✓ ' : ''}${esc(e.name)}
-          </button>`).join('') || '<p class="muted">No exercises for this day. Add some in Plan.</p>'
-      }
+            class="${e.id === S.exId ? 'on' : ''} ${complete ? 'done' : ''}">
+            <span class="num">${mark}</span>${esc(e.name)}
+          </button>
+          ${e.id === S.exId ? logForm(e) : ''}`;
+      }).join('')}
     </div>
-
-    ${ex ? logForm(ex) : ''}
 
     <h2>${S.date === today() ? 'Today' : fmtDate(S.date)}</h2>
     <div class="card">
@@ -219,8 +232,25 @@ async function saveLog(form) {
     notes: f.get('notes').trim(),
   });
   S.day = ex.day;
-  toast('Saved');
   await reload();
+  // Finished this exercise? Move on to the next unfinished one and start resting.
+  const reps = Array.from({ length: ex.sets }, (_, i) => num(f.get(`r${i}`)));
+  if (reps.every((r) => r != null)) {
+    const todays = S.logs.filter((l) => l.date === S.date);
+    const next = nextUp(S.exercises.filter((e) => e.day === ex.day), todays);
+    S.exId = undefined;
+    render();
+    if (next) {
+      startTimer(timer.lastSeconds);
+      toast(`Next: ${next.name}`);
+      $('form[data-form=log]')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else {
+      toast('Workout done 💪');
+    }
+  } else {
+    startTimer(timer.lastSeconds);
+    toast('Saved');
+  }
 }
 
 // ---------- Plan tab ----------
@@ -484,7 +514,7 @@ async function importData(input) {
     const data = JSON.parse(await file.text());
     if (!confirm('Replace ALL data on this phone with this backup?')) return;
     await db.importAll(data);
-    S.exId = null;
+    S.exId = undefined;
     S.day = null;
     toast('Backup imported');
     await reload();
@@ -496,7 +526,7 @@ async function importData(input) {
 // ---------- Rest timer ----------
 // Counts down to a fixed end time (not "seconds left"), so it stays right even if
 // the phone throttles the page. Note: while the screen is locked, the beep waits until you unlock.
-const timer = { endAt: 0, interval: null, done: false };
+const timer = { endAt: 0, interval: null, done: false, lastSeconds: 90 };
 let audio;
 
 const secondsLeft = () => Math.max(0, Math.ceil((timer.endAt - Date.now()) / 1000));
@@ -518,6 +548,18 @@ function renderTimer() {
       <span class="muted">Rest</span>
       ${[60, 90, 120, 180].map((s) => `<button data-action="timer-start" data-s="${s}">${s < 120 ? `${s}s` : `${s / 60}m`}</button>`).join('')}`;
   }
+}
+
+// Called from a tap (a preset button or Save), so phones allow the sound.
+function startTimer(seconds) {
+  audio ??= new AudioContext();
+  audio.resume();
+  clearInterval(timer.interval);
+  timer.lastSeconds = seconds; // Save reuses the last preset you picked
+  timer.endAt = Date.now() + seconds * 1000;
+  timer.done = false;
+  timer.interval = setInterval(tick, 250);
+  renderTimer();
 }
 
 function tick() {
@@ -559,7 +601,7 @@ const actions = {
   },
   day: (b) => {
     S.day = b.dataset.day;
-    S.exId = null;
+    S.exId = undefined;
     render();
   },
   pick: (b) => {
@@ -597,7 +639,7 @@ const actions = {
   'plan-del': async (b) => {
     if (!confirm('Delete this exercise from the plan? Your logged history stays.')) return;
     await db.del('exercises', b.dataset.id);
-    if (S.exId === b.dataset.id) S.exId = null;
+    if (S.exId === b.dataset.id) S.exId = undefined;
     S.planEdit = null;
     await reload();
   },
@@ -630,16 +672,7 @@ const actions = {
     await db.del('weights', b.dataset.id);
     await reload();
   },
-  'timer-start': (b) => {
-    // Phones only allow sound that starts from a tap, so set up audio here.
-    audio ??= new AudioContext();
-    audio.resume();
-    clearInterval(timer.interval);
-    timer.endAt = Date.now() + Number(b.dataset.s) * 1000;
-    timer.done = false;
-    timer.interval = setInterval(tick, 250);
-    renderTimer();
-  },
+  'timer-start': (b) => startTimer(Number(b.dataset.s)),
   'timer-add': () => {
     timer.endAt += 30_000;
     tick();
@@ -658,7 +691,7 @@ const changes = {
   date: (el) => {
     S.date = el.value || today();
     S.day = null;
-    S.exId = null;
+    S.exId = undefined;
     render();
   },
   import: importData,

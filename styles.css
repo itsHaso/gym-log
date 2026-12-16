@@ -95,10 +95,26 @@ button.small { min-height: 40px; min-width: 40px; padding: 4px 10px; }
 .seg button.on { background: var(--accent); border-color: var(--accent); }
 
 /* Exercise picker */
-.ex-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 12px 0; }
-.ex-list button { text-align: left; line-height: 1.2; }
-.ex-list button.on { outline: 2px solid var(--accent); }
-.ex-list button.done { color: var(--good); }
+/* Exercise list in plan order; the open one shows its form right under it */
+.ex-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.ex-list > button { display: flex; align-items: center; gap: 12px; text-align: left; line-height: 1.2; }
+.ex-list > button.on { outline: 2px solid var(--accent); }
+.ex-list > button.done { color: var(--good); }
+.ex-list .card { margin: 0 0 8px; }
+.num {
+  flex: none;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
+  display: grid;
+  place-items: center;
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+}
+.done .num { background: var(--good); color: #04130a; }
 
 .last {
   background: var(--bg);

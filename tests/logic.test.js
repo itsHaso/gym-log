@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   addDays,
   dayTotals,
+  isComplete,
   kcalStatus,
   lastTime,
   nextTimeHint,
+  nextUp,
   pastMeals,
   suggestDay,
   weightTrend,
@@ -105,4 +107,38 @@ test('weightTrend: 7-day averages', () => {
   ];
   assert.deepEqual(weightTrend(weights, '2026-12-15'), { thisWeek: 195.5, lastWeek: 197.5 });
   assert.deepEqual(weightTrend([], '2026-12-15'), { thisWeek: null, lastWeek: null });
+});
+
+const plan = [
+  { id: 'a', sets: 3 },
+  { id: 'b', sets: 3 },
+  { id: 'c', sets: 2 },
+];
+
+test('isComplete: every planned set needs reps', () => {
+  assert.equal(isComplete({ reps: [10, 10, 9] }, plan[0]), true);
+  assert.equal(isComplete({ reps: [10, null, 9] }, plan[0]), false);
+  assert.equal(isComplete({ reps: [10] }, plan[0]), false);
+  assert.equal(isComplete(undefined, plan[0]), false);
+});
+
+test('nextUp: first unfinished in plan order', () => {
+  assert.equal(nextUp(plan, []).id, 'a');
+  assert.equal(nextUp(plan, [{ exerciseId: 'a', reps: [8, 8, 8] }]).id, 'b');
+});
+
+test('nextUp: a skipped exercise comes back after doing a later one', () => {
+  // "a" was taken, so you did "b" first: next up is "a" again.
+  assert.equal(nextUp(plan, [{ exerciseId: 'b', reps: [8, 8, 8] }]).id, 'a');
+  // Half-done counts as not finished.
+  assert.equal(nextUp(plan, [{ exerciseId: 'a', reps: [8, null, null] }]).id, 'a');
+});
+
+test('nextUp: undefined when everything is done', () => {
+  const logs = [
+    { exerciseId: 'a', reps: [8, 8, 8] },
+    { exerciseId: 'b', reps: [8, 8, 8] },
+    { exerciseId: 'c', reps: [8, 8] },
+  ];
+  assert.equal(nextUp(plan, logs), undefined);
 });
