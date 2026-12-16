@@ -105,3 +105,36 @@ export function forGrams(product, grams) {
     protein: Math.round((product.protein100 ?? 0) * f * 10) / 10,
   };
 }
+
+// ---------- Personal records ----------
+
+const topReps = (log) => Math.max(-1, ...log.reps.filter((r) => r != null));
+
+// Which logs set a personal record? Returns Map(logId -> { kind, text }).
+// - Heavier than ever (with at least one set done), or
+// - same top weight, but more reps in a set than ever at that weight.
+// Bodyweight moves (plank, crunches: weight 0) only count reps.
+// Your first log of an exercise isn't a PR: there's nothing to beat yet.
+// One pass, oldest to newest, so it stays fast after years of logs.
+export function findPRs(logs) {
+  const prs = new Map();
+  const best = new Map(); // exerciseId -> { maxWeight, repsAt: Map(weight -> most reps) }
+  for (const log of [...logs].sort((a, b) => newestFirst(b, a))) {
+    const reps = topReps(log);
+    if (reps < 0) continue;
+    const weight = log.weight ?? 0;
+    const b = best.get(log.exerciseId);
+    if (!b) {
+      best.set(log.exerciseId, { maxWeight: weight, repsAt: new Map([[weight, reps]]) });
+      continue;
+    }
+    if (weight > b.maxWeight) {
+      prs.set(log.id, { kind: 'weight', text: `Heaviest yet: ${weight} lb × ${reps}` });
+    } else if (weight === b.maxWeight && reps > (b.repsAt.get(weight) ?? -1)) {
+      prs.set(log.id, { kind: 'reps', text: weight ? `Most reps at ${weight} lb: ${reps}` : `Most reps yet: ${reps}` });
+    }
+    b.maxWeight = Math.max(b.maxWeight, weight);
+    b.repsAt.set(weight, Math.max(b.repsAt.get(weight) ?? -1, reps));
+  }
+  return prs;
+}

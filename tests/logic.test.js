@@ -9,6 +9,7 @@ import {
   lastTime,
   nextTimeHint,
   nextUp,
+  findPRs,
   pastMeals,
   suggestDay,
   weightTrend,
@@ -147,4 +148,54 @@ test('nextUp: undefined when everything is done', () => {
 test('forGrams: scales per-100 g values to the portion', () => {
   assert.deepEqual(forGrams({ kcal100: 539, protein100: 6.3 }, 15), { kcal: 81, protein: 0.9 });
   assert.deepEqual(forGrams({ kcal100: 100, protein100: null }, 250), { kcal: 250, protein: 0 });
+});
+
+const lift = (id, date, weight, reps) => ({ id, date, createdAt: 0, exerciseId: 'x', weight, reps });
+
+test('findPRs: first log of an exercise is not a PR', () => {
+  assert.equal(findPRs([lift('a', '2026-12-01', 30, [10, 9, 8])]).size, 0);
+});
+
+test('findPRs: heavier than ever', () => {
+  const prs = findPRs([lift('a', '2026-12-01', 30, [10, 10, 10]), lift('b', '2026-12-08', 35, [8, 7, 6])]);
+  assert.deepEqual(prs.get('b'), { kind: 'weight', text: 'Heaviest yet: 35 lb × 8' });
+});
+
+test('findPRs: same top weight, more reps', () => {
+  const prs = findPRs([lift('a', '2026-12-01', 35, [8, 7, 6]), lift('b', '2026-12-08', 35, [9, 8, 8])]);
+  assert.deepEqual(prs.get('b'), { kind: 'reps', text: 'Most reps at 35 lb: 9' });
+});
+
+test('findPRs: lighter, or fewer reps, is not a PR', () => {
+  const prs = findPRs([
+    lift('a', '2026-12-01', 35, [10, 9, 9]),
+    lift('b', '2026-12-08', 30, [12, 12, 12]),
+    lift('c', '2026-12-15', 35, [10, 8, 8]),
+  ]);
+  assert.equal(prs.size, 0);
+});
+
+test('findPRs: order is by date, not by list order', () => {
+  const prs = findPRs([lift('b', '2026-12-08', 35, [8]), lift('a', '2026-12-01', 30, [10])]);
+  assert.ok(prs.has('b'));
+  assert.ok(!prs.has('a'));
+});
+
+test('findPRs: bodyweight moves compare reps (plank seconds)', () => {
+  const prs = findPRs([lift('a', '2026-12-01', 0, [40, 35, 30]), lift('b', '2026-12-08', null, [45, 40, 30])]);
+  assert.deepEqual(prs.get('b'), { kind: 'reps', text: 'Most reps yet: 45' });
+});
+
+test('findPRs: a log with no sets yet is skipped', () => {
+  const prs = findPRs([lift('a', '2026-12-01', 30, [10]), lift('b', '2026-12-08', 50, [null, null, null])]);
+  assert.equal(prs.size, 0);
+});
+
+test('findPRs: separate per exercise', () => {
+  const prs = findPRs([
+    lift('a', '2026-12-01', 100, [10]),
+    { ...lift('b', '2026-12-08', 20, [10]), exerciseId: 'y' },
+    { ...lift('c', '2026-12-15', 25, [10]), exerciseId: 'y' },
+  ]);
+  assert.deepEqual([...prs.keys()], ['c']);
 });

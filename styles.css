@@ -227,3 +227,19 @@ details[open] > summary::before { content: "▾"; }
 .scanner .card { max-width: 560px; margin: 0 auto; }
 .scanner video { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; background: #000; }
 .scanner .card > button { width: 100%; margin-top: 10px; }
+
+/* Big tap-friendly checkbox row */
+.check { display: flex; align-items: center; gap: 12px; min-height: var(--tap); margin: 6px 0; cursor: pointer; }
+.check input { width: 24px; height: 24px; min-height: 0; margin: 0; accent-color: var(--warn); }
+
+.pain {
+  display: inline-block;
+  margin-top: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.15);
+  color: var(--warn);
+  font-size: 13px;
+  font-weight: 600;
+}
+.pr { color: #facc15; font-size: 14px; font-weight: 600; }

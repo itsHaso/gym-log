@@ -5,6 +5,7 @@ import {
   DAYS,
   DAY_LABEL,
   dayTotals,
+  findPRs,
   forGrams,
   isComplete,
   kcalStatus,
@@ -28,6 +29,8 @@ const S = {
   exId: undefined, // open exercise: undefined = follow the plan, null = closed
   planEdit: null, // exercise id being edited, or 'new:<day>'
   histOpen: new Set(), // dates opened on the History tab, so they stay open after a change
+  painOnly: false, // History filter
+  prs: new Map(), // logId -> personal record, worked out on every reload
   exercises: [],
   logs: [],
   meals: [],
@@ -54,6 +57,7 @@ async function reload() {
   S.logs = logs.sort(newestFirst);
   S.meals = meals.sort(newestFirst);
   S.weights = weights.sort(newestFirst);
+  S.prs = findPRs(S.logs);
   S.settings = settings[0];
   render();
 }
@@ -84,12 +88,12 @@ const repRange = (ex) => (ex.minReps === ex.maxReps ? ex.maxReps : `${ex.minReps
 const fmtSets = (l) => `${fmt(l.weight)} lb · ${l.reps.map(fmt).join(' / ')}`;
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, ms = 1500) {
   const t = $('#toast');
   t.textContent = msg;
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => (t.hidden = true), 1500);
+  toastTimer = setTimeout(() => (t.hidden = true), ms);
 }
 
 // ---------- Workout tab ----------
@@ -155,6 +159,7 @@ function logForm(ex) {
         last
           ? `<p class="last">Last time (${fmtDate(last.date)}): ${fmtSets(last)}
                → <span class="hint ${nextTimeHint(last.reps, ex) === 'Add weight' ? 'up' : ''}">${nextTimeHint(last.reps, ex)}</span>
+               ${last.pain ? '<br><span class="pain">⚠ Pain last time</span>' : ''}
                ${last.notes ? `<br><span class="note">${esc(last.notes)}</span>` : ''}</p>`
           : '<p class="muted">First time logging this one.</p>'
       }
@@ -167,6 +172,9 @@ function logForm(ex) {
             <input name="r${i}" type="number" inputmode="numeric" min="0" value="${reps[i] ?? ''}">
           </label>`).join('')}
       </div>
+      <label class="check">
+        <input type="checkbox" name="pain" ${existing?.pain ? 'checked' : ''}> ⚠ Pain or discomfort
+      </label>
       <label class="field">Notes
         <input name="notes" value="${esc(existing?.notes)}" placeholder="e.g. shoulder twinge set 3">
       </label>
@@ -184,6 +192,8 @@ function logRow(l) {
       <div>
         <b>${esc(l.name)}</b>
         <div>${fmtSets(l)}${hint ? ` · <span class="hint ${hint === 'Add weight' ? 'up' : ''}">${hint}</span>` : ''}</div>
+        ${S.prs.has(l.id) ? `<div class="pr">🏆 ${S.prs.get(l.id).text}</div>` : ''}
+        ${l.pain ? '<span class="pain">⚠ Pain</span>' : ''}
         ${l.notes ? `<div class="note">${esc(l.notes)}</div>` : ''}
       </div>
       <div class="actions">
@@ -198,20 +208,30 @@ function logRow(l) {
 function historyView() {
   const byDate = new Map();
   for (const l of S.logs) {
+    if (S.painOnly && !l.pain) continue;
     if (!byDate.has(l.date)) byDate.set(l.date, []);
     byDate.get(l.date).push(l);
   }
-  if (!byDate.size) return '<h1>History</h1><p class="muted">Nothing logged yet. Your workouts show up here, one entry per day.</p>';
+  const filter = `
+    <label class="check">
+      <input type="checkbox" data-change="pain-only" ${S.painOnly ? 'checked' : ''}> Only show lifts flagged ⚠ Pain
+    </label>`;
+  if (!byDate.size) {
+    return `<h1>History</h1>${S.logs.length ? filter : ''}
+      <p class="muted">${S.painOnly ? 'No pain flagged. 👍' : 'Nothing logged yet. Your workouts show up here, one entry per day.'}</p>`;
+  }
   const thisYear = today().slice(0, 4);
   return `
     <h1>History</h1>
-    <p class="muted">${byDate.size} workout day${byDate.size === 1 ? '' : 's'}. Tap a day to see what you did.</p>
+    ${filter}
+    <p class="muted">${byDate.size} ${S.painOnly ? `day${byDate.size === 1 ? '' : 's'} with pain flagged` : `workout day${byDate.size === 1 ? '' : 's'}`}. Tap a day to see what you did.</p>
     ${[...byDate].map(([date, rows]) => {
       const days = [...new Set(rows.map((l) => DAY_LABEL[l.day] ?? ''))].join(' / ');
       const year = date.slice(0, 4) === thisYear ? '' : ` ${date.slice(0, 4)}`;
       return `
         <details class="card" data-date="${date}" ${S.histOpen.has(date) ? 'open' : ''}>
-          <summary>${fmtDate(date)}${year} · ${days}<span class="muted" style="margin-left:auto">${rows.length} exercise${rows.length === 1 ? '' : 's'}</span></summary>
+          <summary>${fmtDate(date)}${year} · ${days}
+            <span class="muted" style="margin-left:auto">${rows.some((l) => S.prs.has(l.id)) ? '🏆 ' : ''}${rows.some((l) => l.pain) ? '⚠ ' : ''}${rows.length} exercise${rows.length === 1 ? '' : 's'}</span></summary>
           ${rows.toReversed().map(logRow).join('')}
         </details>`;
     }).join('')}
@@ -222,8 +242,10 @@ async function saveLog(form) {
   const ex = S.exercises.find((e) => e.id === S.exId);
   const f = new FormData(form);
   const existing = S.logs.find((l) => l.date === S.date && l.exerciseId === ex.id);
+  const id = existing?.id ?? uid();
+  const prBefore = S.prs.get(id)?.text;
   await db.put('logs', {
-    id: existing?.id ?? uid(),
+    id,
     createdAt: existing?.createdAt ?? Date.now(),
     date: S.date,
     day: ex.day,
@@ -231,10 +253,14 @@ async function saveLog(form) {
     name: ex.name, // copy, so renaming the exercise later doesn't rewrite history
     weight: num(f.get('weight')),
     reps: Array.from({ length: ex.sets }, (_, i) => num(f.get(`r${i}`))),
+    pain: f.get('pain') === 'on',
     notes: f.get('notes').trim(),
   });
   S.day = ex.day;
   await reload();
+  // Only celebrate a PR the first time this save makes it one (not on every later save).
+  const pr = S.prs.get(id)?.text;
+  const celebrate = pr && pr !== prBefore ? () => toast(`🏆 New PR! ${pr}`, 3500) : null;
   // Finished this exercise? Move on to the next unfinished one and start resting.
   const reps = Array.from({ length: ex.sets }, (_, i) => num(f.get(`r${i}`)));
   if (reps.every((r) => r != null)) {
@@ -244,14 +270,14 @@ async function saveLog(form) {
     render();
     if (next) {
       startTimer(timer.lastSeconds);
-      toast(`Next: ${next.name}`);
+      celebrate ? celebrate() : toast(`Next: ${next.name}`);
       $('form[data-form=log]')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
     } else {
-      toast('Workout done 💪');
+      celebrate ? celebrate() : toast('Workout done 💪');
     }
   } else {
     startTimer(timer.lastSeconds);
-    toast('Saved');
+    celebrate ? celebrate() : toast('Saved');
   }
 }
 
@@ -799,6 +825,10 @@ const changes = {
     render();
   },
   import: importData,
+  'pain-only': (el) => {
+    S.painOnly = el.checked;
+    render();
+  },
 };
 
 function render() {
