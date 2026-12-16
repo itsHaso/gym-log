@@ -12,6 +12,7 @@ import {
   suggestDay,
   toDateStr,
   uid,
+  weightTrend,
 } from './logic.js';
 
 // ---------- State ----------
@@ -352,7 +353,39 @@ function mealsView() {
           </div>`).join('') || '<p class="muted">Nothing yet.</p>'
       }
     </div>
+
+    ${bodyweightView()}
   `;
+}
+
+function bodyweightView() {
+  const entry = S.weights.find((w) => w.date === S.date);
+  const { thisWeek, lastWeek } = weightTrend(S.weights, S.date);
+  const diff = thisWeek != null && lastWeek != null ? thisWeek - lastWeek : null;
+  return `
+    <h2>Bodyweight</h2>
+    <form class="card" data-form="weight">
+      <div class="row">
+        <input name="lbs" type="number" inputmode="decimal" step="any" min="0" required
+          placeholder="lbs" value="${entry?.lbs ?? ''}" aria-label="Bodyweight in lbs">
+        <button class="primary">${entry ? 'Update' : 'Save'}</button>
+      </div>
+      <p>7-day average: <b>${thisWeek == null ? '–' : `${fmt(thisWeek)} lb`}</b>
+        ${diff == null ? '' : `<span class="${diff <= 0 ? 'ok-text' : 'under-text'}">(${diff > 0 ? '+' : ''}${fmt(diff)} vs the week before)</span>`}</p>
+      <p class="muted">Weigh in the morning. Daily numbers bounce around; watch the average.</p>
+      ${S.weights.slice(0, 7).map((w) => `
+        <div class="item">
+          <div>${fmtDate(w.date)}: <b>${fmt(w.lbs)} lb</b></div>
+          <div class="actions"><button type="button" class="small danger" data-action="del-weight" data-id="${w.id}" aria-label="Delete">✕</button></div>
+        </div>`).join('')}
+    </form>`;
+}
+
+async function saveWeight(form) {
+  // id = date, so there's one weigh-in per day and saving again overwrites it.
+  await db.put('weights', { id: S.date, date: S.date, lbs: num(new FormData(form).get('lbs')) });
+  toast('Weight saved');
+  await reload();
 }
 
 function quickAddView() {
@@ -585,6 +618,11 @@ const actions = {
     await reload();
   },
   export: exportData,
+  'del-weight': async (b) => {
+    if (!confirm('Delete this weigh-in?')) return;
+    await db.del('weights', b.dataset.id);
+    await reload();
+  },
   'timer-start': (b) => {
     // Phones only allow sound that starts from a tap, so set up audio here.
     audio ??= new AudioContext();
@@ -607,7 +645,7 @@ const actions = {
   },
 };
 
-const forms = { log: saveLog, plan: savePlan, meal: saveMeal, settings: saveSettings };
+const forms = { log: saveLog, plan: savePlan, meal: saveMeal, weight: saveWeight, settings: saveSettings };
 
 const changes = {
   date: (el) => {
