@@ -3,7 +3,10 @@ import { seedExercises, defaultSettings } from './seed.js';
 import {
   DAYS,
   DAY_LABEL,
+  dayTotals,
+  kcalStatus,
   lastTime,
+  pastMeals,
   newestFirst,
   nextTimeHint,
   suggestDay,
@@ -299,8 +302,84 @@ async function savePlan(form) {
   await reload();
 }
 
+// ---------- Meals tab ----------
+function mealsView() {
+  const { proteinTarget, kcalMin, kcalMax } = S.settings;
+  const t = dayTotals(S.meals, S.date);
+  const status = kcalStatus(t.kcal, kcalMin, kcalMax);
+  const kcalMsg = {
+    under: `${kcalMin - t.kcal} to go`,
+    ok: 'On target',
+    over: `${t.kcal - kcalMax} over`,
+  }[status];
+  const pct = (x, of) => Math.min(100, Math.round((x / of) * 100));
+  const todays = S.meals.filter((m) => m.date === S.date);
+
+  return `
+    <label class="field">Date
+      <input type="date" value="${S.date}" data-change="date">
+    </label>
+
+    <div class="card">
+      <div class="row"><b>Protein</b><span style="text-align:right">${fmt(t.protein)} / ${proteinTarget} g</span></div>
+      <div class="bar ${t.protein >= proteinTarget ? 'ok' : ''}"><span style="width:${pct(t.protein, proteinTarget)}%"></span></div>
+      <p class="muted">${t.protein >= proteinTarget ? '<span class="ok-text">Hit it</span>' : `${fmt(proteinTarget - t.protein)} g to go`}</p>
+
+      <div class="row" style="margin-top:12px"><b>Calories</b><span style="text-align:right">${fmt(t.kcal)} / ${kcalMin}–${kcalMax}</span></div>
+      <div class="bar ${status}"><span style="width:${pct(t.kcal, kcalMax)}%"></span></div>
+      <p class="${status}-text" style="font-size:14px">${kcalMsg}</p>
+    </div>
+
+    <form class="card" data-form="meal">
+      <h2>Add meal</h2>
+      <label class="field">Name <input name="name" required placeholder="e.g. Chicken and rice"></label>
+      <div class="grid2">
+        <label class="field">Calories <input name="kcal" type="number" inputmode="numeric" min="0" required></label>
+        <label class="field">Protein (g) <input name="protein" type="number" inputmode="decimal" step="any" min="0" required></label>
+      </div>
+      <button class="primary">Add</button>
+    </form>
+
+    ${quickAddView()}
+
+    <h2>Eaten ${S.date === today() ? 'today' : fmtDate(S.date)}</h2>
+    <div class="card">
+      ${
+        todays.map((m) => `
+          <div class="item">
+            <div><b>${esc(m.name)}</b><div class="muted">${fmt(m.kcal)} kcal · ${fmt(m.protein)} g protein</div></div>
+            <div class="actions"><button class="small danger" data-action="del-meal" data-id="${m.id}" aria-label="Delete">✕</button></div>
+          </div>`).join('') || '<p class="muted">Nothing yet.</p>'
+      }
+    </div>
+  `;
+}
+
+function quickAddView() {
+  const past = pastMeals(S.meals).slice(0, 20);
+  if (!past.length) return '';
+  return `
+    <h2>Quick add</h2>
+    <div class="chips">
+      ${past.map((m, i) => `
+        <button data-action="quick-meal" data-i="${i}">
+          ${esc(m.name)}<small>${fmt(m.kcal)} kcal · ${fmt(m.protein)} g</small>
+        </button>`).join('')}
+    </div>`;
+}
+
+const addMeal = (m) =>
+  db.put('meals', { id: uid(), createdAt: Date.now(), date: S.date, ...m });
+
+async function saveMeal(form) {
+  const f = new FormData(form);
+  await addMeal({ name: f.get('name').trim(), kcal: num(f.get('kcal')), protein: num(f.get('protein')) });
+  toast('Meal added');
+  await reload();
+}
+
 // ---------- Wiring ----------
-const views = { workout: workoutView, plan: planView };
+const views = { workout: workoutView, plan: planView, meals: mealsView };
 
 // Buttons carry data-action="name"; one listener handles them all ("event delegation").
 const actions = {
@@ -364,9 +443,20 @@ const actions = {
     ]);
     await reload();
   },
+  'quick-meal': async (b) => {
+    const m = pastMeals(S.meals)[Number(b.dataset.i)];
+    await addMeal(m);
+    toast(`Added ${m.name}`);
+    await reload();
+  },
+  'del-meal': async (b) => {
+    if (!confirm('Delete this meal?')) return;
+    await db.del('meals', b.dataset.id);
+    await reload();
+  },
 };
 
-const forms = { log: saveLog, plan: savePlan };
+const forms = { log: saveLog, plan: savePlan, meal: saveMeal };
 
 const changes = {
   date: (el) => {
