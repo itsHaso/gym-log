@@ -23,6 +23,7 @@ const S = {
   day: null, // null = use the suggested day
   exId: null, // exercise picked on the Workout tab
   planEdit: null, // exercise id being edited, or 'new:<day>'
+  histOpen: new Set(), // dates opened on the History tab, so they stay open after a change
   exercises: [],
   logs: [],
   meals: [],
@@ -121,8 +122,6 @@ function workoutView() {
     <div class="card">
       ${todays.length ? todays.map(logRow).join('') : '<p class="muted">Nothing logged yet.</p>'}
     </div>
-
-    ${historyView()}
   `;
 }
 
@@ -179,21 +178,28 @@ function logRow(l) {
     </div>`;
 }
 
+// ---------- History tab ----------
+// Every workout day, newest first. Tap a day to open it.
 function historyView() {
   const byDate = new Map();
   for (const l of S.logs) {
-    if (l.date === S.date) continue;
     if (!byDate.has(l.date)) byDate.set(l.date, []);
     byDate.get(l.date).push(l);
   }
-  if (!byDate.size) return '';
+  if (!byDate.size) return '<h1>History</h1><p class="muted">Nothing logged yet. Your workouts show up here, one entry per day.</p>';
+  const thisYear = today().slice(0, 4);
   return `
-    <h2>History</h2>
-    ${[...byDate].slice(0, 60).map(([date, rows]) => `
-      <details class="card">
-        <summary>${fmtDate(date)} · ${DAY_LABEL[rows[0].day] ?? ''}</summary>
-        ${rows.map(logRow).join('')}
-      </details>`).join('')}
+    <h1>History</h1>
+    <p class="muted">${byDate.size} workout day${byDate.size === 1 ? '' : 's'}. Tap a day to see what you did.</p>
+    ${[...byDate].map(([date, rows]) => {
+      const days = [...new Set(rows.map((l) => DAY_LABEL[l.day] ?? ''))].join(' / ');
+      const year = date.slice(0, 4) === thisYear ? '' : ` ${date.slice(0, 4)}`;
+      return `
+        <details class="card" data-date="${date}" ${S.histOpen.has(date) ? 'open' : ''}>
+          <summary>${fmtDate(date)}${year} · ${days}<span class="muted" style="margin-left:auto">${rows.length} exercise${rows.length === 1 ? '' : 's'}</span></summary>
+          ${rows.toReversed().map(logRow).join('')}
+        </details>`;
+    }).join('')}
   `;
 }
 
@@ -542,7 +548,7 @@ function beep() {
 }
 
 // ---------- Wiring ----------
-const views = { workout: workoutView, plan: planView, meals: mealsView, settings: settingsView };
+const views = { workout: workoutView, history: historyView, plan: planView, meals: mealsView, settings: settingsView };
 
 // Buttons carry data-action="name"; one listener handles them all ("event delegation").
 const actions = {
@@ -564,6 +570,7 @@ const actions = {
     const l = S.logs.find((x) => x.id === b.dataset.id);
     const ex = S.exercises.find((e) => e.id === l.exerciseId);
     if (!ex) return toast('That exercise was deleted from the plan');
+    S.tab = 'workout';
     S.date = l.date;
     S.day = ex.day;
     S.exId = ex.id;
@@ -671,6 +678,17 @@ document.addEventListener('submit', (e) => {
   e.preventDefault(); // stop the browser from reloading the page
   forms[e.target.dataset.form]?.(e.target);
 });
+// Remember which History days are open. "toggle" doesn't bubble, so listen in the capture phase (true).
+document.addEventListener(
+  'toggle',
+  (e) => {
+    const date = e.target.dataset?.date;
+    if (!date) return;
+    if (e.target.open) S.histOpen.add(date);
+    else S.histOpen.delete(date);
+  },
+  true,
+);
 document.addEventListener('change', (e) => {
   const c = e.target.dataset.change;
   if (c) changes[c]?.(e.target);

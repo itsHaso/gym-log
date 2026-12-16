@@ -191,3 +191,9 @@ summary { min-height: var(--tap); display: flex; align-items: center; cursor: po
 
 /* The "hidden" attribute must win over display: flex above. */
 [hidden] { display: none !important; }
+
+/* Arrow on tappable days: ▸ closed, ▾ open */
+summary { list-style: none; gap: 8px; }
+summary::-webkit-details-marker { display: none; }
+summary::before { content: "▸"; color: var(--muted); }
+details[open] > summary::before { content: "▾"; }
