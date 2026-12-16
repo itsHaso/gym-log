@@ -677,3 +677,8 @@ document.addEventListener('change', (e) => {
 });
 
 reload();
+
+// Offline support + install. Relative path so it also works under /gym-log/ on GitHub Pages.
+navigator.serviceWorker?.register('./sw.js');
+// Ask the browser not to auto-clear our data when the phone is low on space.
+navigator.storage?.persist?.();
