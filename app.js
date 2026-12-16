@@ -454,6 +454,60 @@ async function importData(input) {
   }
 }
 
+// ---------- Rest timer ----------
+// Counts down to a fixed end time (not "seconds left"), so it stays right even if
+// the phone throttles the page. Note: while the screen is locked, the beep waits until you unlock.
+const timer = { endAt: 0, interval: null, done: false };
+let audio;
+
+const secondsLeft = () => Math.max(0, Math.ceil((timer.endAt - Date.now()) / 1000));
+const clockText = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+function renderTimer() {
+  const el = $('#timer');
+  el.hidden = S.tab !== 'workout';
+  el.classList.toggle('done', timer.done);
+  if (timer.interval) {
+    el.innerHTML = `
+      <span class="clock">${clockText(secondsLeft())}</span>
+      <button data-action="timer-add">+30s</button>
+      <button data-action="timer-stop">Stop</button>`;
+  } else if (timer.done) {
+    el.innerHTML = `<span class="clock">Rest done</span><button data-action="timer-stop">OK</button>`;
+  } else {
+    el.innerHTML = `
+      <span class="muted">Rest</span>
+      ${[60, 90, 120, 180].map((s) => `<button data-action="timer-start" data-s="${s}">${s < 120 ? `${s}s` : `${s / 60}m`}</button>`).join('')}`;
+  }
+}
+
+function tick() {
+  const left = secondsLeft();
+  // Only update the text each tick; rebuilding the buttons would eat your taps.
+  const clock = $('#timer .clock');
+  if (clock) clock.textContent = clockText(left);
+  if (left > 0) return;
+  clearInterval(timer.interval);
+  timer.interval = null;
+  timer.done = true;
+  navigator.vibrate?.([300, 150, 300]); // Android only; iPhones ignore this
+  beep();
+  renderTimer();
+}
+
+function beep() {
+  if (!audio) return;
+  for (const at of [0, 0.3]) {
+    const osc = audio.createOscillator();
+    const gain = audio.createGain();
+    osc.frequency.value = 880;
+    gain.gain.value = 0.3;
+    osc.connect(gain).connect(audio.destination);
+    osc.start(audio.currentTime + at);
+    osc.stop(audio.currentTime + at + 0.15);
+  }
+}
+
 // ---------- Wiring ----------
 const views = { workout: workoutView, plan: planView, meals: mealsView, settings: settingsView };
 
@@ -531,6 +585,26 @@ const actions = {
     await reload();
   },
   export: exportData,
+  'timer-start': (b) => {
+    // Phones only allow sound that starts from a tap, so set up audio here.
+    audio ??= new AudioContext();
+    audio.resume();
+    clearInterval(timer.interval);
+    timer.endAt = Date.now() + Number(b.dataset.s) * 1000;
+    timer.done = false;
+    timer.interval = setInterval(tick, 250);
+    renderTimer();
+  },
+  'timer-add': () => {
+    timer.endAt += 30_000;
+    tick();
+  },
+  'timer-stop': () => {
+    clearInterval(timer.interval);
+    timer.interval = null;
+    timer.done = false;
+    renderTimer();
+  },
 };
 
 const forms = { log: saveLog, plan: savePlan, meal: saveMeal, settings: saveSettings };
@@ -548,6 +622,7 @@ const changes = {
 function render() {
   document.querySelectorAll('[data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === S.tab));
   $('#main').innerHTML = views[S.tab]();
+  renderTimer();
 }
 
 document.addEventListener('click', (e) => {

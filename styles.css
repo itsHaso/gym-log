@@ -188,3 +188,6 @@ summary { min-height: var(--tap); display: flex; align-items: center; cursor: po
   padding: 10px 18px;
   border-radius: 999px;
 }
+
+/* The "hidden" attribute must win over display: flex above. */
+[hidden] { display: none !important; }
