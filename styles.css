@@ -57,6 +57,17 @@ button {
   cursor: pointer;
 }
 
+.btn-like {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--tap);
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+
 button.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; width: 100%; }
 button.danger { color: var(--bad); }
 button.small { min-height: 40px; min-width: 40px; padding: 4px 10px; }

@@ -378,8 +378,84 @@ async function saveMeal(form) {
   await reload();
 }
 
+// ---------- Settings tab ----------
+function settingsView() {
+  const s = S.settings;
+  return `
+    <h1>Settings</h1>
+    <form class="card" data-form="settings">
+      <h2>Daily targets</h2>
+      <label class="field">Protein (g) <input name="proteinTarget" type="number" inputmode="numeric" min="0" required value="${s.proteinTarget}"></label>
+      <div class="grid2">
+        <label class="field">Calories min <input name="kcalMin" type="number" inputmode="numeric" min="0" required value="${s.kcalMin}"></label>
+        <label class="field">Calories max <input name="kcalMax" type="number" inputmode="numeric" min="0" required value="${s.kcalMax}"></label>
+      </div>
+      <button class="primary">Save targets</button>
+    </form>
+
+    <div class="card">
+      <h2>Backup</h2>
+      <p class="muted">Your data lives only on this phone. Export now and then, and keep the file somewhere safe (Drive, email to yourself).</p>
+      <div class="row">
+        <button data-action="export">Export</button>
+        <!-- A <label> wrapping a hidden file input acts as the "Import" button. -->
+        <label class="btn-like">Import<input type="file" accept="application/json,.json" data-change="import" hidden></label>
+      </div>
+      <p class="muted">Import replaces everything on this phone with the file's contents.</p>
+    </div>
+  `;
+}
+
+async function saveSettings(form) {
+  const f = new FormData(form);
+  const kcalMin = num(f.get('kcalMin'));
+  const kcalMax = num(f.get('kcalMax'));
+  if (kcalMin > kcalMax) return toast('Calories min must be ≤ max');
+  await db.put('settings', { ...S.settings, proteinTarget: num(f.get('proteinTarget')), kcalMin, kcalMax });
+  toast('Targets saved');
+  await reload();
+}
+
+async function exportData() {
+  const json = JSON.stringify(await db.exportAll(), null, 2);
+  const name = `gym-log-${today()}.json`;
+  const file = new File([json], name, { type: 'application/json' });
+  // On phones, the share sheet is the reliable way to save a file (Files, Drive, email…).
+  const touch = matchMedia('(pointer: coarse)').matches;
+  if (touch && navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: name });
+      return;
+    } catch (err) {
+      if (err.name === 'AbortError') return; // you closed the share sheet
+    }
+  }
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000); // give the download a moment to start
+}
+
+async function importData(input) {
+  const file = input.files[0];
+  input.value = ''; // so picking the same file again still fires "change"
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!confirm('Replace ALL data on this phone with this backup?')) return;
+    await db.importAll(data);
+    S.exId = null;
+    S.day = null;
+    toast('Backup imported');
+    await reload();
+  } catch (err) {
+    alert(`Import failed: ${err.message}`);
+  }
+}
+
 // ---------- Wiring ----------
-const views = { workout: workoutView, plan: planView, meals: mealsView };
+const views = { workout: workoutView, plan: planView, meals: mealsView, settings: settingsView };
 
 // Buttons carry data-action="name"; one listener handles them all ("event delegation").
 const actions = {
@@ -454,9 +530,10 @@ const actions = {
     await db.del('meals', b.dataset.id);
     await reload();
   },
+  export: exportData,
 };
 
-const forms = { log: saveLog, plan: savePlan, meal: saveMeal };
+const forms = { log: saveLog, plan: savePlan, meal: saveMeal, settings: saveSettings };
 
 const changes = {
   date: (el) => {
@@ -465,6 +542,7 @@ const changes = {
     S.exId = null;
     render();
   },
+  import: importData,
 };
 
 function render() {
