@@ -166,11 +166,14 @@ function logForm(ex) {
       <label class="field">Weight (lbs)
         <input name="weight" type="number" inputmode="decimal" step="any" min="0" value="${weight}">
       </label>
-      <div class="grid3">
+      <div class="sets">
+        <div class="sets-head"><span>Set</span><span>Previous</span><span>Reps</span></div>
         ${Array.from({ length: ex.sets }, (_, i) => `
-          <label class="field">Set ${i + 1}
-            <input name="r${i}" type="number" inputmode="numeric" min="0" value="${reps[i] ?? ''}">
-          </label>`).join('')}
+          <div class="set ${reps[i] != null ? 'done' : ''}">
+            <b>${reps[i] != null ? '✓' : i + 1}</b>
+            <span class="prev">${last?.reps[i] != null ? `${fmt(last.weight)} × ${fmt(last.reps[i])}` : '–'}</span>
+            <input name="r${i}" type="number" inputmode="numeric" min="0" value="${reps[i] ?? ''}" aria-label="Set ${i + 1} reps">
+          </div>`).join('')}
       </div>
       <label class="check">
         <input type="checkbox" name="pain" ${existing?.pain ? 'checked' : ''}> ⚠ Pain or discomfort
@@ -386,13 +389,22 @@ function mealsView() {
     </label>
 
     <div class="card">
-      <div class="row"><b>Protein</b><span style="text-align:right">${fmt(t.protein)} / ${proteinTarget} g</span></div>
-      <div class="bar ${t.protein >= proteinTarget ? 'ok' : ''}"><span style="width:${pct(t.protein, proteinTarget)}%"></span></div>
-      <p class="muted">${t.protein >= proteinTarget ? '<span class="ok-text">Hit it</span>' : `${fmt(proteinTarget - t.protein)} g to go`}</p>
-
-      <div class="row" style="margin-top:12px"><b>Calories</b><span style="text-align:right">${fmt(t.kcal)} / ${kcalMin}–${kcalMax}</span></div>
-      <div class="bar ${status}"><span style="width:${pct(t.kcal, kcalMax)}%"></span></div>
-      <p class="${status}-text" style="font-size:14px">${kcalMsg}</p>
+      <div class="macro">
+        <span class="label">Protein</span>
+        <div class="stat">
+          <span class="big">${fmt(t.protein)}</span><span class="of">/ ${proteinTarget} g</span>
+          ${t.protein >= proteinTarget ? '<span class="left ok-text">Hit it ✓</span>' : `<span class="left muted">${fmt(proteinTarget - t.protein)} g to go</span>`}
+        </div>
+        <div class="bar ${t.protein >= proteinTarget ? 'ok' : ''}"><span style="width:${pct(t.protein, proteinTarget)}%"></span></div>
+      </div>
+      <div class="macro">
+        <span class="label">Calories</span>
+        <div class="stat">
+          <span class="big">${fmt(t.kcal)}</span><span class="of">/ ${kcalMin}–${kcalMax}</span>
+          <span class="left ${status === 'under' ? 'muted' : `${status}-text`}">${kcalMsg}</span>
+        </div>
+        <div class="bar ${status}"><span style="width:${pct(t.kcal, kcalMax)}%"></span></div>
+      </div>
     </div>
 
     <button class="primary" data-action="scan-start">📷 Scan a barcode</button>
@@ -648,10 +660,11 @@ async function importData(input) {
 // ---------- Rest timer ----------
 // Counts down to a fixed end time (not "seconds left"), so it stays right even if
 // the phone throttles the page. Note: while the screen is locked, the beep waits until you unlock.
-const timer = { endAt: 0, interval: null, done: false, lastSeconds: 90 };
+const timer = { endAt: 0, total: 1, interval: null, done: false, lastSeconds: 90 };
 let audio;
 
 const secondsLeft = () => Math.max(0, Math.ceil((timer.endAt - Date.now()) / 1000));
+const progressPct = () => Math.max(0, ((timer.endAt - Date.now()) / timer.total) * 100);
 const clockText = (s) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
 function renderTimer() {
@@ -660,14 +673,15 @@ function renderTimer() {
   el.classList.toggle('done', timer.done);
   if (timer.interval) {
     el.innerHTML = `
+      <i class="progress" style="width:${progressPct()}%"></i>
       <span class="clock">${clockText(secondsLeft())}</span>
       <button data-action="timer-add">+30s</button>
-      <button data-action="timer-stop">Stop</button>`;
+      <button data-action="timer-stop">Skip</button>`;
   } else if (timer.done) {
     el.innerHTML = `<span class="clock">Rest done</span><button data-action="timer-stop">OK</button>`;
   } else {
     el.innerHTML = `
-      <span class="muted">Rest</span>
+      <span class="label">Rest</span>
       ${[60, 90, 120, 180].map((s) => `<button data-action="timer-start" data-s="${s}">${s < 120 ? `${s}s` : `${s / 60}m`}</button>`).join('')}`;
   }
 }
@@ -678,7 +692,8 @@ function startTimer(seconds) {
   audio.resume();
   clearInterval(timer.interval);
   timer.lastSeconds = seconds; // Save reuses the last preset you picked
-  timer.endAt = Date.now() + seconds * 1000;
+  timer.total = seconds * 1000;
+  timer.endAt = Date.now() + timer.total;
   timer.done = false;
   timer.interval = setInterval(tick, 250);
   renderTimer();
@@ -689,6 +704,8 @@ function tick() {
   // Only update the text each tick; rebuilding the buttons would eat your taps.
   const clock = $('#timer .clock');
   if (clock) clock.textContent = clockText(left);
+  const bar = $('#timer .progress');
+  if (bar) bar.style.width = `${progressPct()}%`;
   if (left > 0) return;
   clearInterval(timer.interval);
   timer.interval = null;
@@ -803,6 +820,7 @@ const actions = {
   'timer-start': (b) => startTimer(Number(b.dataset.s)),
   'timer-add': () => {
     timer.endAt += 30_000;
+    timer.total += 30_000;
     tick();
   },
   'timer-stop': () => {
